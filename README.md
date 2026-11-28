@@ -8,6 +8,8 @@ A Flutter widget that provides a TextField with built-in speech-to-text function
 ## Features
 
 - 🎤 Easy-to-use TextField with integrated microphone button
+- Editable text updates as you speak
+- Standalone microphone button for custom fields
 - 📱 Works on Android, iOS, macOS, and Web
 - 🔄 Seamless integration with existing Flutter apps
 - 🌈 Customizable appearance and behavior
@@ -25,7 +27,7 @@ A Flutter widget that provides a TextField with built-in speech-to-text function
 
 ## Requirements
 
-- Flutter SDK 3.8.0 or higher
+- Flutter 3.44 and Dart 3.12 or later
 - iOS 10.0+ / Android 21+ (Android 5.0 Lollipop) / macOS 10.15+ / Modern browsers
 - Microphone permissions configured in your app
 
@@ -35,7 +37,7 @@ Add this to your package's `pubspec.yaml` file:
 
 ```yaml
 dependencies:
-  speech_to_text_field: ^0.1.1
+  speech_to_text_field: ^0.2.0
 ```
 
 Then run:
@@ -53,6 +55,17 @@ Add the following permissions to your `AndroidManifest.xml` file:
 ```xml
 <uses-permission android:name="android.permission.RECORD_AUDIO" />
 <uses-permission android:name="android.permission.INTERNET" />
+```
+
+For apps targeting Android 11 or later, include the speech recognition service in
+the manifest's `<queries>` section:
+
+```xml
+<queries>
+  <intent>
+    <action android:name="android.speech.RecognitionService" />
+  </intent>
+</queries>
 ```
 
 #### iOS
@@ -235,6 +248,17 @@ SpeechToTextField(
   },
 )
 ```
+
+### Dictation in a custom text field
+
+Create a `SpeechToTextFieldController.forTextField` with your
+`TextEditingController`, then pass it to `SpeechToTextButton` in your field's
+`suffixIcon`. Interim words appear in the field as the user speaks. Each new
+interim result replaces the previous one. Use `localeId` to select
+the spoken language and `startTooltip` and `stopTooltip` for localized labels.
+Dispose the controller with the field. Call `await controller.finish()` before
+starting another microphone feature to keep any recognized words and release
+the microphone.
 
 ## Contributing
 
