@@ -1,19 +1,19 @@
 name: speech_to_text_field
 description: "A Flutter widget that provides a text field with built-in speech-to-text functionality"
-version: 0.1.3
+version: 0.2.0
 homepage: https://github.com/eslamwael74/speech_to_text_field
 repository: https://github.com/eslamwael74/speech_to_text_field
 issue_tracker: https://github.com/eslamwael74/speech_to_text_field/issues
 documentation: https://github.com/eslamwael74/speech_to_text_field/wiki
 
 environment:
-  sdk: ^3.8.0
-  flutter: ">=1.17.0"
+  sdk: ^3.12.0
+  flutter: ">=3.44.0"
 
 dependencies:
   flutter:
     sdk: flutter
-  speech_to_text: ^7.1.0
+  speech_to_text: ^7.5.0
 
 dev_dependencies:
   flutter_test:

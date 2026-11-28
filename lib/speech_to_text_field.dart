@@ -1,5 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
-import 'package:speech_to_text/speech_to_text.dart' as stt;
+import 'speech_to_text_button.dart';
+import 'src/speech_to_text_field_controller.dart';
+
+export 'speech_to_text_button.dart';
+export 'src/speech_to_text_field_controller.dart';
 
 /// A reusable TextField widget with speech-to-text functionality.
 ///
@@ -95,90 +101,71 @@ class SpeechToTextField extends StatefulWidget {
 }
 
 class _SpeechToTextFieldState extends State<SpeechToTextField> {
-  final stt.SpeechToText _speech = stt.SpeechToText();
-  bool _isListening = false;
-  bool _speechAvailable = false;
+  late SpeechToTextFieldController _dictation;
+  bool _wasListening = false;
 
   @override
   void initState() {
     super.initState();
-    _initSpeech();
+    _bindDictation();
   }
 
-  /// Initialize the speech recognition service
-  Future<void> _initSpeech() async {
-    _speechAvailable = await _speech.initialize(
-      onStatus: _onSpeechStatus,
-      onError: _onSpeechError,
+  @override
+  void didUpdateWidget(covariant SpeechToTextField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      _dictation.dispose();
+      _wasListening = false;
+      _bindDictation();
+    } else if (widget.enabled == false && oldWidget.enabled != false) {
+      unawaited(_dictation.finish());
+    }
+  }
+
+  void _bindDictation() {
+    _dictation = SpeechToTextFieldController.forTextField(
+      textController: widget.controller,
+      onChanged: (text) => widget.onChanged?.call(text),
+      onListeningError: (error) => widget.onListeningError?.call(error),
     );
-    if (mounted) {
-      setState(() {});
-    }
+    _dictation.addListener(_notifyListeningChange);
   }
 
-  /// Handle speech status changes
-  void _onSpeechStatus(String status) {
-    if (status == 'done' || status == 'notListening') {
-      if (mounted) {
-        setState(() {
-          _isListening = false;
-        });
-        if (widget.onListeningStopped != null) {
-          widget.onListeningStopped!();
-        }
-      }
-    }
-  }
-
-  /// Handle speech recognition errors
-  void _onSpeechError(dynamic errorNotification) {
-    if (mounted) {
-      setState(() {
-        _isListening = false;
-      });
-
-      if (widget.onListeningError != null) {
-        String errorMessage = 'Speech recognition error';
-        // Handle error object without using 'is' operator since SpeechRecognitionError is not directly accessible
-        if (errorNotification != null && errorNotification.errorMsg != null) {
-          errorMessage = errorNotification.errorMsg;
-        } else if (errorNotification != null &&
-            errorNotification.toString().isNotEmpty) {
-          errorMessage = errorNotification.toString();
-        }
-        widget.onListeningError!(errorMessage);
-      }
+  void _notifyListeningChange() {
+    final listening = _dictation.isActive;
+    if (_wasListening == listening) return;
+    _wasListening = listening;
+    if (listening) {
+      widget.onListeningStarted?.call();
+    } else {
+      widget.onListeningStopped?.call();
     }
   }
 
   @override
-  Widget build(BuildContext context) {
-    final IconButton micButton = IconButton(
-      onPressed: _speechAvailable ? _toggleListening : null,
-      tooltip: _isListening ? 'Stop listening' : 'Start listening',
-      icon: Icon(
-        _isListening ? widget.listeningIcon : widget.micIcon,
-        color: _isListening
-            ? widget.listeningIconColor
-            : (widget.micIconColor ?? Theme.of(context).iconTheme.color),
-      ),
-    );
+  void dispose() {
+    _dictation.dispose();
+    super.dispose();
+  }
 
-    InputDecoration effectiveDecoration =
+  @override
+  Widget build(BuildContext context) {
+    final micButton = SpeechToTextButton(
+      controller: _dictation,
+      enabled: widget.enabled ?? true,
+      localeId: widget.localeId,
+      micIcon: widget.micIcon,
+      listeningIcon: widget.listeningIcon,
+      micIconColor: widget.micIconColor,
+      listeningIconColor: widget.listeningIconColor,
+    );
+    final decoration =
         widget.decoration ??
         InputDecoration(
           labelText: widget.labelText,
           hintText: widget.hintText,
-          border: OutlineInputBorder(borderRadius: BorderRadius.circular(8.0)),
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
         );
-
-    // Apply the mic button to the appropriate position
-    if (widget.iconPosition == IconPosition.suffix) {
-      effectiveDecoration = effectiveDecoration.copyWith(suffixIcon: micButton);
-    } else {
-      effectiveDecoration = effectiveDecoration.copyWith(prefixIcon: micButton);
-    }
-
     return TextField(
       controller: widget.controller,
       onChanged: widget.onChanged,
@@ -187,111 +174,11 @@ class _SpeechToTextFieldState extends State<SpeechToTextField> {
       textInputAction: widget.textInputAction,
       focusNode: widget.focusNode,
       keyboardType: widget.keyboardType,
-      decoration: effectiveDecoration,
+      decoration: widget.iconPosition == IconPosition.suffix
+          ? decoration.copyWith(suffixIcon: micButton)
+          : decoration.copyWith(prefixIcon: micButton),
       style: widget.style,
     );
-  }
-
-  /// Toggle speech recognition on/off
-  void _toggleListening() async {
-    if (!_isListening) {
-      if (_speechAvailable) {
-        setState(() {
-          _isListening = true;
-        });
-
-        if (widget.onListeningStarted != null) {
-          widget.onListeningStarted!();
-        }
-
-        try {
-          await _speech.listen(
-            localeId: widget.localeId,
-            onResult: (result) {
-              if (mounted) {
-                setState(() {
-                  if (result.finalResult) {
-                    if (result.recognizedWords.isEmpty) {
-                      // Reset listening state if no results
-                      _isListening = false;
-                      return;
-                    }
-
-                    // If there's existing text, add a space before new text
-                    String currentText = widget.controller.text;
-                    if (currentText.isNotEmpty && !currentText.endsWith(' ')) {
-                      currentText += ' ';
-                    }
-                    widget.controller.text =
-                        currentText + result.recognizedWords;
-
-                    // Set cursor to the end of the text
-                    widget.controller.selection = TextSelection.fromPosition(
-                      TextPosition(offset: widget.controller.text.length),
-                    );
-
-                    // Call onChanged callback if provided
-                    if (widget.onChanged != null) {
-                      widget.onChanged!(widget.controller.text);
-                    }
-
-                    _isListening = false;
-                    if (widget.onListeningStopped != null) {
-                      widget.onListeningStopped!();
-                    }
-                  }
-                });
-              }
-            },
-          );
-        } catch (e) {
-          setState(() {
-            _isListening = false;
-          });
-
-          if (widget.onListeningError != null) {
-            widget.onListeningError!('Failed to start listening: $e');
-          }
-        }
-      } else {
-        // Try to initialize speech again if it wasn't available before
-        bool available = await _speech.initialize(
-          onStatus: _onSpeechStatus,
-          onError: _onSpeechError,
-        );
-
-        if (mounted) {
-          setState(() {
-            _speechAvailable = available;
-          });
-
-          if (available) {
-            _toggleListening(); // Call this method again now that speech is available
-          } else if (widget.onListeningError != null) {
-            widget.onListeningError!(
-              'Speech recognition not available on this device',
-            );
-          }
-        }
-      }
-    } else {
-      _speech.stop();
-      setState(() {
-        _isListening = false;
-      });
-
-      if (widget.onListeningStopped != null) {
-        widget.onListeningStopped!();
-      }
-    }
-  }
-
-  @override
-  void dispose() {
-    if (_isListening) {
-      _speech.stop();
-    }
-    super.dispose();
   }
 }
 

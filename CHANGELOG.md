@@ -1,5 +1,14 @@
 # Changelog for speech_to_text_field package
 
+## 0.2.0
+
+* Update `speech_to_text` to `^7.5.0`.
+* Require Dart 3.12 and Flutter 3.44 to match the speech recognition dependency.
+* Request speech permissions when the microphone is tapped.
+* Add `SpeechToTextButton` and `SpeechToTextFieldController` for custom text fields and microphone handoff.
+* Reconnect speech callbacks when the field is reopened.
+* Display interim dictation as the user speaks and replace it as recognition improves.
+
 ## 0.1.3
 * update the changelog features
 
