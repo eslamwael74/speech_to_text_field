@@ -1,5 +1,9 @@
 # Changelog for speech_to_text_field package
 
+## 0.2.3
+
+* Keep opt-in dictation in one on-device Apple Speech session across pauses on iOS 26 and later for supported languages.
+
 ## 0.2.2
 
 * Use one audio session for opt-in Android dictation across pauses on Android 13 and later when the speech service supports segmented recognition. Android no longer restarts recognition at each pause.
