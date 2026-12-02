@@ -190,7 +190,12 @@ private final class AppleDictationSession {
               let converter = AVAudioConverter(from: microphoneFormat, to: format) else {
             throw CaptureError.unavailable
         }
-        let capture = DictationAudioCapture(converter: converter, input: input)
+        let capture = DictationAudioCapture(converter: converter, input: input) { [weak self] decibels in
+            Task { @MainActor in
+                guard let self, !self.ended, self.hasTap else { return }
+                self.channel.invokeMethod("level", arguments: ["id": self.id, "decibels": decibels])
+            }
+        }
         node.installTap(onBus: 0, bufferSize: 2048, format: microphoneFormat) { buffer, _ in
             capture.append(buffer)
         }
@@ -275,14 +280,22 @@ private final class AppleDictationSession {
 private final class DictationAudioCapture: @unchecked Sendable {
     private let converter: AVAudioConverter
     private let input: AsyncStream<AnalyzerInput>.Continuation
+    private let onLevel: @Sendable (Double) -> Void
+    private var lastLevelAt: TimeInterval = 0
 
-    init(converter: AVAudioConverter, input: AsyncStream<AnalyzerInput>.Continuation) {
+    init(
+        converter: AVAudioConverter,
+        input: AsyncStream<AnalyzerInput>.Continuation,
+        onLevel: @escaping @Sendable (Double) -> Void
+    ) {
         self.converter = converter
         self.input = input
+        self.onLevel = onLevel
     }
 
     // AVAudioEngine calls this from one input tap. The converter is only used there.
     func append(_ buffer: AVAudioPCMBuffer) {
+        reportLevel(buffer)
         let format = converter.outputFormat
         let frameCount = ceil(Double(buffer.frameLength) * format.sampleRate / buffer.format.sampleRate)
         guard let output = AVAudioPCMBuffer(
@@ -301,6 +314,22 @@ private final class DictationAudioCapture: @unchecked Sendable {
         if status != .error, output.frameLength > 0 {
             input.yield(AnalyzerInput(buffer: output))
         }
+    }
+
+    private func reportLevel(_ buffer: AVAudioPCMBuffer) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastLevelAt >= 0.09,
+              buffer.frameLength > 0,
+              let samples = buffer.floatChannelData?[0] else { return }
+        lastLevelAt = now
+        var energy = 0.0
+        var count = 0
+        for index in stride(from: 0, to: Int(buffer.frameLength), by: 4) {
+            let sample = Double(samples[index * buffer.stride])
+            energy += sample * sample
+            count += 1
+        }
+        onLevel(10 * log10(max(1e-9, energy / Double(count))))
     }
 }
 #endif

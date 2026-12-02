@@ -154,10 +154,16 @@ public final class SpeechToTextFieldPlugin implements FlutterPlugin {
         private void streamAudio() {
             try (ParcelFileDescriptor output = writeEnd) {
                 byte[] buffer = new byte[FRAME_SIZE];
+                long lastLevelAt = 0;
                 while (capturing) {
                     int count = recorder.read(buffer, 0, buffer.length);
                     if (!capturing) break;
                     if (count <= 0) throw new IOException("AudioRecord failed to read");
+                    long now = SystemClock.elapsedRealtime();
+                    if (now - lastLevelAt >= 90) {
+                        lastLevelAt = now;
+                        reportLevel(buffer, count);
+                    }
                     for (int offset = 0; offset < count && capturing; ) {
                         try {
                             offset += Os.write(output.getFileDescriptor(), buffer, offset, count - offset);
@@ -177,6 +183,25 @@ public final class SpeechToTextFieldPlugin implements FlutterPlugin {
                     recorder.release();
                 }
             }
+        }
+
+        private void reportLevel(byte[] buffer, int count) {
+            double energy = 0;
+            int samples = 0;
+            for (int offset = 0; offset + 1 < count; offset += 8) {
+                // The pipe uses little-endian 16-bit PCM.
+                short sample = (short) ((buffer[offset] & 0xff) | (buffer[offset + 1] << 8));
+                double normalized = sample / 32768.0;
+                energy += normalized * normalized;
+                samples++;
+            }
+            if (samples == 0) return;
+            double decibels = 10 * Math.log10(Math.max(1e-9, energy / samples));
+            main.post(() -> {
+                if (session == this && capturing) {
+                    channel.invokeMethod("level", Map.of("id", id, "decibels", decibels));
+                }
+            });
         }
 
         private synchronized void stopAudio() {

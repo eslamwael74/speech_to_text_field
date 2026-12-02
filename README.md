@@ -37,7 +37,7 @@ Add this to your package's `pubspec.yaml` file:
 
 ```yaml
 dependencies:
-  speech_to_text_field: ^0.2.3
+  speech_to_text_field: ^0.2.4
 ```
 
 Then run:
@@ -273,6 +273,10 @@ use the existing speech recognizer.
 
 Call `finish()` to keep recognized text and release the mic when the user
 leaves the screen or the app goes into the background.
+
+Use `controller.voiceLevel` to animate a microphone indicator based on input
+level while dictating. The value ranges from zero for quiet input to one for
+loud input and resets when the session stops.
 
 ## Contributing
 

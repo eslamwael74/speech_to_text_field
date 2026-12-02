@@ -1,5 +1,9 @@
 # Changelog for speech_to_text_field package
 
+## 0.2.4
+
+* Expose live microphone levels for custom dictation indicators.
+
 ## 0.2.3
 
 * Keep opt-in dictation in one on-device Apple Speech session across pauses on iOS 26 and later for supported languages.

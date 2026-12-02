@@ -50,15 +50,25 @@ void main() {
     expect(calls.first.arguments['localeId'], 'ar_EG');
     final id = calls.last.arguments['id'] as int;
 
+    await emit(id, 'level', {'decibels': -18.0});
+    expect(dictation.voiceLevel.value, 0);
     await emit(id, 'ready');
     expect(dictation.isPreparing, isFalse);
+    await emit(id, 'level', {'decibels': -18.0});
+    expect(dictation.voiceLevel.value, greaterThan(0));
+    await emit(id, 'level', {'decibels': -70.0});
+    expect(dictation.voiceLevel.value, 0);
     await emit(id, 'result', {'text': 'كابل كهرباء', 'final': false});
     await tester.pump(const Duration(seconds: 10));
     expect(dictation.isActive, isTrue);
     expect(calls.map((call) => call.method), ['supported', 'start']);
     await emit(id, 'result', {'text': 'كابل كهرباء وعلبة', 'final': false});
+    await emit(id, 'level', {'decibels': -19.0});
     await dictation.finish();
     expect(dictation.isActive, isFalse);
+    expect(dictation.voiceLevel.value, 0);
+    await emit(id, 'level', {'decibels': -10.0});
+    expect(dictation.voiceLevel.value, 0);
     expect(field.text, 'Request كابل كهرباء وعلبة توزيع');
     expect(calls.map((call) => call.method), ['supported', 'start', 'stop']);
   }, variant: const TargetPlatformVariant({TargetPlatform.iOS}));
