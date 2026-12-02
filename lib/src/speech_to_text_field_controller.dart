@@ -54,6 +54,7 @@ class SpeechToTextFieldController extends ChangeNotifier {
   static const _finalResultGrace = Duration(milliseconds: 1500);
 
   final _speech = SpeechToText();
+  final _voiceLevel = ValueNotifier<double>(0);
 
   Future<void>? _starting;
   Future<void>? _finishing;
@@ -69,6 +70,9 @@ class SpeechToTextFieldController extends ChangeNotifier {
 
   /// Whether the platform is getting the microphone and language model ready.
   bool get isPreparing => _preparing;
+
+  /// Microphone level from 0 (quiet) to 1 (loud), for visual feedback.
+  ValueListenable<double> get voiceLevel => _voiceLevel;
 
   bool get _ownsRecognizer => _speech.statusListener == _onStatus;
   bool get _isAndroid =>
@@ -144,6 +148,7 @@ class SpeechToTextFieldController extends ChangeNotifier {
   Future<void> _startNativeDictation() async {
     final dictation = NativeDictation(
       onReady: _markReady,
+      onLevel: _onLevel,
       onResult: (text, isFinal) =>
           _applyResult(text, isFinal, endSession: false),
       onEnded: (error) {
@@ -175,6 +180,14 @@ class SpeechToTextFieldController extends ChangeNotifier {
 
   Future<void> _listen() => _speech.listen(
     onResult: _onResult,
+    onSoundLevelChange: (level) {
+      if (_isAndroid) {
+        // The legacy Android recognizer reports its own RMS scale.
+        _setVoiceLevel((level - 2) / 8);
+      } else {
+        _onLevel(level);
+      }
+    },
     listenOptions: SpeechListenOptions(
       localeId: _localeId,
       listenMode: ListenMode.dictation,
@@ -182,6 +195,13 @@ class SpeechToTextFieldController extends ChangeNotifier {
       cancelOnError: true,
     ),
   );
+
+  void _onLevel(double decibels) => _setVoiceLevel((decibels + 44) / 32);
+
+  void _setVoiceLevel(double level) {
+    if (_closed || !_active || _preparing || _finishing != null) return;
+    _voiceLevel.value = level.isFinite ? level.clamp(0.0, 1.0) : 0.0;
+  }
 
   void _failToListen([String error = 'speech_unavailable']) {
     if (_closed || _finishing != null) return;
@@ -200,7 +220,9 @@ class SpeechToTextFieldController extends ChangeNotifier {
   }
 
   Future<void> _finish() async {
+    if (_closed) return;
     _clearRestart();
+    _voiceLevel.value = 0;
     await _starting;
     if (_closed) return;
     final nativeDictation = _nativeDictation;
@@ -236,6 +258,7 @@ class SpeechToTextFieldController extends ChangeNotifier {
 
   void _onStatus(String status) {
     if (!_active || _closed || _finishing != null) return;
+    if (status == SpeechToText.notListeningStatus) _voiceLevel.value = 0;
     if (status == SpeechToText.doneStatus) {
       if (_restartAfterPause) {
         _scheduleRestart(_restartDelay);
@@ -255,6 +278,7 @@ class SpeechToTextFieldController extends ChangeNotifier {
     if (_restartAfterPause &&
         (error.errorMsg == 'error_no_match' ||
             error.errorMsg == 'error_speech_timeout')) {
+      _voiceLevel.value = 0;
       _scheduleRestart(_restartDelay);
       return;
     }
@@ -291,6 +315,7 @@ class SpeechToTextFieldController extends ChangeNotifier {
     final text = _partial;
     _partial = '';
     if (endSession) {
+      _voiceLevel.value = 0;
       _preparing = false;
       _clearRestart();
       _setActive(false);
@@ -333,6 +358,7 @@ class SpeechToTextFieldController extends ChangeNotifier {
         unawaited(_cancel());
       }
     }
+    _voiceLevel.dispose();
     super.dispose();
   }
 }

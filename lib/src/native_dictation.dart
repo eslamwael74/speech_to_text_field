@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 class NativeDictation {
   NativeDictation({
     required this.onReady,
+    required this.onLevel,
     required this.onResult,
     required this.onEnded,
   });
@@ -14,6 +15,7 @@ class NativeDictation {
   static int _nextId = 0;
 
   final void Function() onReady;
+  final void Function(double decibels) onLevel;
   final void Function(String text, bool isFinal) onResult;
   final void Function(String? error) onEnded;
   final int _id = ++_nextId;
@@ -52,6 +54,8 @@ class NativeDictation {
     switch (call.method) {
       case 'ready':
         session.onReady();
+      case 'level':
+        session.onLevel((arguments['decibels'] as num).toDouble());
       case 'result':
         session.onResult(
           arguments['text'] as String,
