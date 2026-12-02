@@ -12,6 +12,7 @@ class SpeechToTextFieldController extends ChangeNotifier {
     this.onPartialText,
     this.onListeningError,
     this.beforeListening,
+    this.keepListening = false,
   });
 
   /// Writes interim speech into [textController] and replaces it as recognition
@@ -21,6 +22,7 @@ class SpeechToTextFieldController extends ChangeNotifier {
     ValueChanged<String>? onChanged,
     ValueChanged<String>? onListeningError,
     Future<void> Function()? beforeListening,
+    bool keepListening = false,
   }) {
     final buffer = _DictatedTextBuffer(textController, onChanged);
     return SpeechToTextFieldController(
@@ -28,20 +30,31 @@ class SpeechToTextFieldController extends ChangeNotifier {
       onPartialText: (text) => buffer.write(text, isFinal: false),
       onListeningError: onListeningError,
       beforeListening: beforeListening,
+      keepListening: keepListening,
     );
   }
 
-  /// Receives the final words for each dictation session.
+  /// Receives the final words for each recognized phrase.
   final ValueChanged<String> onText;
 
   /// Receives the latest complete interim phrase, not just the new words.
   final ValueChanged<String>? onPartialText;
   final ValueChanged<String>? onListeningError;
   final Future<void> Function()? beforeListening;
+
+  /// Restarts recognition after a phrase ends or the recognizer times out.
+  /// Call [finish] to stop dictation and keep the words recognized so far.
+  final bool keepListening;
+
+  static const _restartDelay = Duration(milliseconds: 350);
+  static const _finalResultGrace = Duration(milliseconds: 1500);
+
   final _speech = SpeechToText();
 
   Future<void>? _starting;
   Future<void>? _finishing;
+  Timer? _restartTimer;
+  String? _localeId;
   String _partial = '';
   bool _active = false;
   bool _closed = false;
@@ -50,13 +63,18 @@ class SpeechToTextFieldController extends ChangeNotifier {
   bool get _ownsRecognizer => _speech.statusListener == _onStatus;
 
   Future<void> toggle({String? localeId}) async {
-    if (_starting != null || _finishing != null) return;
+    if (_closed || _finishing != null) return;
     if (_active) {
       await finish();
       return;
     }
+    if (_starting != null) return;
 
-    final starting = _start(localeId);
+    _localeId = localeId;
+    await _runStart(_start());
+  }
+
+  Future<void> _runStart(Future<void> starting) async {
     _starting = starting;
     try {
       await starting;
@@ -65,7 +83,7 @@ class SpeechToTextFieldController extends ChangeNotifier {
     }
   }
 
-  Future<void> _start(String? localeId) async {
+  Future<void> _start() async {
     try {
       await beforeListening?.call();
       if (_closed || _finishing != null) return;
@@ -87,21 +105,26 @@ class SpeechToTextFieldController extends ChangeNotifier {
       _speech.errorListener = _onError;
       _partial = '';
       _setActive(true);
-      await _speech.listen(
-        onResult: _onResult,
-        listenOptions: SpeechListenOptions(
-          localeId: localeId,
-          listenMode: ListenMode.dictation,
-          partialResults: true,
-          cancelOnError: true,
-        ),
-      );
+      if (!_closed) await _listen();
     } catch (_) {
-      if (!_closed && _finishing == null) {
-        _commit();
-        onListeningError?.call('speech_unavailable');
-      }
+      _failToListen();
     }
+  }
+
+  Future<void> _listen() => _speech.listen(
+    onResult: _onResult,
+    listenOptions: SpeechListenOptions(
+      localeId: _localeId,
+      listenMode: ListenMode.dictation,
+      partialResults: true,
+      cancelOnError: true,
+    ),
+  );
+
+  void _failToListen() {
+    if (_closed || _finishing != null) return;
+    _commit();
+    onListeningError?.call('speech_unavailable');
   }
 
   /// Commits recognized words and releases the microphone.
@@ -115,6 +138,7 @@ class SpeechToTextFieldController extends ChangeNotifier {
   }
 
   Future<void> _finish() async {
+    _clearRestart();
     await _starting;
     if (_closed || !_ownsRecognizer) return;
     final shouldRelease = _active || _speech.isListening;
@@ -128,29 +152,72 @@ class SpeechToTextFieldController extends ChangeNotifier {
     final changed = text.isNotEmpty && text != _partial;
     if (text.isNotEmpty) _partial = text;
     if (result.finalResult) {
-      _commit();
+      _commit(endSession: !keepListening);
     } else if (changed) {
       onPartialText?.call(text);
     }
   }
 
   void _onStatus(String status) {
-    if (!_active || _closed || status != SpeechToText.doneStatus) return;
-    _commit();
+    if (!_active || _closed || _finishing != null) return;
+    if (status == SpeechToText.doneStatus) {
+      if (keepListening) {
+        _scheduleRestart(_restartDelay);
+      } else {
+        _commit();
+      }
+    } else if (keepListening &&
+        status == SpeechToText.notListeningStatus &&
+        _restartTimer == null) {
+      // Some recognizers send notListening but never deliver a final result.
+      _scheduleRestart(_finalResultGrace);
+    }
   }
 
   void _onError(SpeechRecognitionError error) {
-    if (!_active || _closed) return;
+    if (!_active || _closed || _finishing != null) return;
+    if (keepListening &&
+        (error.errorMsg == 'error_no_match' ||
+            error.errorMsg == 'error_speech_timeout')) {
+      _scheduleRestart(_restartDelay);
+      return;
+    }
     final hadWords = _partial.isNotEmpty;
     _commit();
-    if (!hadWords) onListeningError?.call(error.errorMsg);
+    if (!hadWords || keepListening) onListeningError?.call(error.errorMsg);
   }
 
-  void _commit() {
+  void _scheduleRestart(Duration delay) {
+    _restartTimer?.cancel();
+    _restartTimer = Timer(delay, () => unawaited(_resume()));
+  }
+
+  Future<void> _resume() async {
+    await _starting;
+    if (!_active || _closed || _finishing != null || !_ownsRecognizer) return;
+    _clearRestart();
+    _commit(endSession: false);
+    if (!_active || _closed || _finishing != null || !_ownsRecognizer) return;
+    try {
+      await _runStart(_listen());
+    } catch (_) {
+      _failToListen();
+    }
+  }
+
+  void _clearRestart() {
+    _restartTimer?.cancel();
+    _restartTimer = null;
+  }
+
+  void _commit({bool endSession = true}) {
     if (!_active) return;
     final text = _partial;
     _partial = '';
-    _setActive(false);
+    if (endSession) {
+      _clearRestart();
+      _setActive(false);
+    }
     if (text.isNotEmpty) onText(text);
   }
 
@@ -177,6 +244,7 @@ class SpeechToTextFieldController extends ChangeNotifier {
   @override
   void dispose() {
     _closed = true;
+    _clearRestart();
     if (_ownsRecognizer) {
       _detachListeners();
       if (_active || _speech.isListening) unawaited(_cancel());
