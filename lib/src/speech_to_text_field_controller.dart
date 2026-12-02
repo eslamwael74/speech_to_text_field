@@ -7,7 +7,7 @@ import 'package:speech_to_text/speech_recognition_error.dart';
 import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
-import 'android_dictation.dart';
+import 'native_dictation.dart';
 
 /// Controls a dictation session started by a `SpeechToTextButton`.
 class SpeechToTextFieldController extends ChangeNotifier {
@@ -57,17 +57,23 @@ class SpeechToTextFieldController extends ChangeNotifier {
 
   Future<void>? _starting;
   Future<void>? _finishing;
-  AndroidDictation? _androidDictation;
+  NativeDictation? _nativeDictation;
   Timer? _restartTimer;
   String? _localeId;
   String _partial = '';
   bool _active = false;
+  bool _preparing = false;
   bool _closed = false;
 
   bool get isActive => _active;
+
+  /// Whether the platform is getting the microphone and language model ready.
+  bool get isPreparing => _preparing;
+
   bool get _ownsRecognizer => _speech.statusListener == _onStatus;
   bool get _isAndroid =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+  bool get _isIos => !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
   bool get _restartAfterPause => keepListening && !_isAndroid;
 
   Future<void> toggle({String? localeId}) async {
@@ -95,6 +101,13 @@ class SpeechToTextFieldController extends ChangeNotifier {
     try {
       await beforeListening?.call();
       if (_closed || _finishing != null) return;
+      if (keepListening &&
+          _isIos &&
+          await NativeDictation.isSupported(_localeId)) {
+        if (!_closed && _finishing == null) await _startNativeDictation();
+        return;
+      }
+      if (_closed || _finishing != null) return;
       final available = await _speech.initialize(
         onStatus: _onStatus,
         onError: _onError,
@@ -108,8 +121,10 @@ class SpeechToTextFieldController extends ChangeNotifier {
         onListeningError?.call('speech_unavailable');
         return;
       }
-      if (keepListening && _isAndroid && await AndroidDictation.isSupported()) {
-        if (!_closed && _finishing == null) await _startAndroidDictation();
+      if (keepListening &&
+          _isAndroid &&
+          await NativeDictation.isSupported(_localeId)) {
+        if (!_closed && _finishing == null) await _startNativeDictation();
         return;
       }
       if (_closed || _finishing != null) return;
@@ -126,28 +141,36 @@ class SpeechToTextFieldController extends ChangeNotifier {
     }
   }
 
-  Future<void> _startAndroidDictation() async {
-    final dictation = AndroidDictation(
+  Future<void> _startNativeDictation() async {
+    final dictation = NativeDictation(
+      onReady: _markReady,
       onResult: (text, isFinal) =>
           _applyResult(text, isFinal, endSession: false),
       onEnded: (error) {
-        _androidDictation = null;
+        _nativeDictation = null;
         _commit();
         if (error != null && !_closed && _finishing == null) {
           onListeningError?.call(error);
         }
       },
     );
-    _androidDictation = dictation;
+    _nativeDictation = dictation;
     _partial = '';
+    _preparing = _isIos;
     _setActive(true);
     if (_closed) return;
     try {
       await dictation.start(_localeId);
     } catch (_) {
-      _androidDictation = null;
+      _nativeDictation = null;
       rethrow;
     }
+  }
+
+  void _markReady() {
+    if (_closed || !_preparing) return;
+    _preparing = false;
+    notifyListeners();
   }
 
   Future<void> _listen() => _speech.listen(
@@ -180,10 +203,10 @@ class SpeechToTextFieldController extends ChangeNotifier {
     _clearRestart();
     await _starting;
     if (_closed) return;
-    final androidDictation = _androidDictation;
-    if (androidDictation != null) {
-      await androidDictation.stop();
-      _androidDictation = null;
+    final nativeDictation = _nativeDictation;
+    if (nativeDictation != null) {
+      await nativeDictation.stop();
+      _nativeDictation = null;
       _commit();
       return;
     }
@@ -268,6 +291,7 @@ class SpeechToTextFieldController extends ChangeNotifier {
     final text = _partial;
     _partial = '';
     if (endSession) {
+      _preparing = false;
       _clearRestart();
       _setActive(false);
     }
@@ -298,14 +322,14 @@ class SpeechToTextFieldController extends ChangeNotifier {
   void dispose() {
     _closed = true;
     _clearRestart();
-    final androidDictation = _androidDictation;
-    if (androidDictation != null) {
-      _androidDictation = null;
-      androidDictation.dispose();
+    final nativeDictation = _nativeDictation;
+    if (nativeDictation != null) {
+      _nativeDictation = null;
+      nativeDictation.dispose();
     }
     if (_ownsRecognizer) {
       _detachListeners();
-      if ((androidDictation == null && _active) || _speech.isListening) {
+      if ((nativeDictation == null && _active) || _speech.isListening) {
         unawaited(_cancel());
       }
     }

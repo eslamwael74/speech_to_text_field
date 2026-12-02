@@ -37,7 +37,7 @@ Add this to your package's `pubspec.yaml` file:
 
 ```yaml
 dependencies:
-  speech_to_text_field: ^0.2.2
+  speech_to_text_field: ^0.2.3
 ```
 
 Then run:
@@ -263,9 +263,16 @@ the microphone.
 Pass `keepListening: true` to keep dictating across pauses. On Android 13 and
 later, supported speech services process several phrases in one microphone
 session. Older Android versions and services that ignore segmented input can
-end dictation after one phrase. Call `finish()` to keep recognized text and
-release the mic when the user leaves the screen or the app goes into the
-background.
+end dictation after one phrase.
+
+On iOS 26 and later, supported languages use Apple’s on-device long-form
+dictation when the app is built with Xcode 26 or later. The first session may
+need to download the language model. Use `controller.isPreparing` to show when
+the microphone is getting ready. Older iOS versions and unsupported languages
+use the existing speech recognizer.
+
+Call `finish()` to keep recognized text and release the mic when the user
+leaves the screen or the app goes into the background.
 
 ## Contributing
 

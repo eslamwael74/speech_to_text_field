@@ -2,20 +2,28 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 
-class AndroidDictation {
-  AndroidDictation({required this.onResult, required this.onEnded});
+class NativeDictation {
+  NativeDictation({
+    required this.onReady,
+    required this.onResult,
+    required this.onEnded,
+  });
 
   static const _channel = MethodChannel('speech_to_text_field/segmented');
-  static AndroidDictation? _current;
+  static NativeDictation? _current;
   static int _nextId = 0;
 
+  final void Function() onReady;
   final void Function(String text, bool isFinal) onResult;
   final void Function(String? error) onEnded;
   final int _id = ++_nextId;
 
-  static Future<bool> isSupported() async {
+  static Future<bool> isSupported(String? localeId) async {
     try {
-      return await _channel.invokeMethod<bool>('supported') ?? false;
+      return await _channel.invokeMethod<bool>('supported', {
+            'localeId': localeId,
+          }) ??
+          false;
     } on MissingPluginException {
       return false;
     }
@@ -42,6 +50,8 @@ class AndroidDictation {
     final arguments = call.arguments as Map<Object?, Object?>;
     if (arguments['id'] != session._id) return;
     switch (call.method) {
+      case 'ready':
+        session.onReady();
       case 'result':
         session.onResult(
           arguments['text'] as String,
