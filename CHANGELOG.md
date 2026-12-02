@@ -1,5 +1,9 @@
 # Changelog for speech_to_text_field package
 
+## 0.2.2
+
+* Use one audio session for opt-in Android dictation across pauses on Android 13 and later when the speech service supports segmented recognition. Android no longer restarts recognition at each pause.
+
 ## 0.2.1
 
 * Add opt-in `keepListening` support for custom fields. Dictation resumes after a phrase ends or the recognizer times out, and stopping keeps the words recognized so far.

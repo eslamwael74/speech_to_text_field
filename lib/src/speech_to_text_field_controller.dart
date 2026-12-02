@@ -1,9 +1,13 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:speech_to_text/speech_recognition_error.dart';
 import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart';
+
+import 'android_dictation.dart';
 
 /// Controls a dictation session started by a `SpeechToTextButton`.
 class SpeechToTextFieldController extends ChangeNotifier {
@@ -42,7 +46,7 @@ class SpeechToTextFieldController extends ChangeNotifier {
   final ValueChanged<String>? onListeningError;
   final Future<void> Function()? beforeListening;
 
-  /// Restarts recognition after a phrase ends or the recognizer times out.
+  /// Keeps dictation open across phrases on supported recognizers.
   /// Call [finish] to stop dictation and keep the words recognized so far.
   final bool keepListening;
 
@@ -53,6 +57,7 @@ class SpeechToTextFieldController extends ChangeNotifier {
 
   Future<void>? _starting;
   Future<void>? _finishing;
+  AndroidDictation? _androidDictation;
   Timer? _restartTimer;
   String? _localeId;
   String _partial = '';
@@ -61,6 +66,9 @@ class SpeechToTextFieldController extends ChangeNotifier {
 
   bool get isActive => _active;
   bool get _ownsRecognizer => _speech.statusListener == _onStatus;
+  bool get _isAndroid =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+  bool get _restartAfterPause => keepListening && !_isAndroid;
 
   Future<void> toggle({String? localeId}) async {
     if (_closed || _finishing != null) return;
@@ -100,14 +108,45 @@ class SpeechToTextFieldController extends ChangeNotifier {
         onListeningError?.call('speech_unavailable');
         return;
       }
+      if (keepListening && _isAndroid && await AndroidDictation.isSupported()) {
+        if (!_closed && _finishing == null) await _startAndroidDictation();
+        return;
+      }
+      if (_closed || _finishing != null) return;
       // The plugin only registers callbacks during the first initialization.
       _speech.statusListener = _onStatus;
       _speech.errorListener = _onError;
       _partial = '';
       _setActive(true);
       if (!_closed) await _listen();
+    } on PlatformException catch (error) {
+      _failToListen(error.code);
     } catch (_) {
       _failToListen();
+    }
+  }
+
+  Future<void> _startAndroidDictation() async {
+    final dictation = AndroidDictation(
+      onResult: (text, isFinal) =>
+          _applyResult(text, isFinal, endSession: false),
+      onEnded: (error) {
+        _androidDictation = null;
+        _commit();
+        if (error != null && !_closed && _finishing == null) {
+          onListeningError?.call(error);
+        }
+      },
+    );
+    _androidDictation = dictation;
+    _partial = '';
+    _setActive(true);
+    if (_closed) return;
+    try {
+      await dictation.start(_localeId);
+    } catch (_) {
+      _androidDictation = null;
+      rethrow;
     }
   }
 
@@ -121,10 +160,10 @@ class SpeechToTextFieldController extends ChangeNotifier {
     ),
   );
 
-  void _failToListen() {
+  void _failToListen([String error = 'speech_unavailable']) {
     if (_closed || _finishing != null) return;
     _commit();
-    onListeningError?.call('speech_unavailable');
+    onListeningError?.call(error);
   }
 
   /// Commits recognized words and releases the microphone.
@@ -140,19 +179,33 @@ class SpeechToTextFieldController extends ChangeNotifier {
   Future<void> _finish() async {
     _clearRestart();
     await _starting;
-    if (_closed || !_ownsRecognizer) return;
+    if (_closed) return;
+    final androidDictation = _androidDictation;
+    if (androidDictation != null) {
+      await androidDictation.stop();
+      _androidDictation = null;
+      _commit();
+      return;
+    }
+    if (!_ownsRecognizer) return;
     final shouldRelease = _active || _speech.isListening;
     _commit();
     if (shouldRelease) await _cancel();
   }
 
-  void _onResult(SpeechRecognitionResult result) {
+  void _onResult(SpeechRecognitionResult result) => _applyResult(
+    result.recognizedWords,
+    result.finalResult,
+    endSession: !_restartAfterPause,
+  );
+
+  void _applyResult(String words, bool isFinal, {required bool endSession}) {
     if (!_active || _closed) return;
-    final text = result.recognizedWords.trim();
+    final text = words.trim();
     final changed = text.isNotEmpty && text != _partial;
     if (text.isNotEmpty) _partial = text;
-    if (result.finalResult) {
-      _commit(endSession: !keepListening);
+    if (isFinal) {
+      _commit(endSession: endSession);
     } else if (changed) {
       onPartialText?.call(text);
     }
@@ -161,12 +214,12 @@ class SpeechToTextFieldController extends ChangeNotifier {
   void _onStatus(String status) {
     if (!_active || _closed || _finishing != null) return;
     if (status == SpeechToText.doneStatus) {
-      if (keepListening) {
+      if (_restartAfterPause) {
         _scheduleRestart(_restartDelay);
       } else {
         _commit();
       }
-    } else if (keepListening &&
+    } else if (_restartAfterPause &&
         status == SpeechToText.notListeningStatus &&
         _restartTimer == null) {
       // Some recognizers send notListening but never deliver a final result.
@@ -176,7 +229,7 @@ class SpeechToTextFieldController extends ChangeNotifier {
 
   void _onError(SpeechRecognitionError error) {
     if (!_active || _closed || _finishing != null) return;
-    if (keepListening &&
+    if (_restartAfterPause &&
         (error.errorMsg == 'error_no_match' ||
             error.errorMsg == 'error_speech_timeout')) {
       _scheduleRestart(_restartDelay);
@@ -184,7 +237,7 @@ class SpeechToTextFieldController extends ChangeNotifier {
     }
     final hadWords = _partial.isNotEmpty;
     _commit();
-    if (!hadWords || keepListening) onListeningError?.call(error.errorMsg);
+    if (!hadWords || _restartAfterPause) onListeningError?.call(error.errorMsg);
   }
 
   void _scheduleRestart(Duration delay) {
@@ -245,9 +298,16 @@ class SpeechToTextFieldController extends ChangeNotifier {
   void dispose() {
     _closed = true;
     _clearRestart();
+    final androidDictation = _androidDictation;
+    if (androidDictation != null) {
+      _androidDictation = null;
+      androidDictation.dispose();
+    }
     if (_ownsRecognizer) {
       _detachListeners();
-      if (_active || _speech.isListening) unawaited(_cancel());
+      if ((androidDictation == null && _active) || _speech.isListening) {
+        unawaited(_cancel());
+      }
     }
     super.dispose();
   }

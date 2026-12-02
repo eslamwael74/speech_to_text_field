@@ -1,0 +1,18 @@
+group 'com.eslamwael.speech_to_text_field'
+version '1.0'
+
+apply plugin: 'com.android.library'
+
+android {
+    namespace 'com.eslamwael.speech_to_text_field'
+    compileSdk = flutter.compileSdkVersion
+
+    defaultConfig {
+        minSdkVersion 21
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

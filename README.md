@@ -37,7 +37,7 @@ Add this to your package's `pubspec.yaml` file:
 
 ```yaml
 dependencies:
-  speech_to_text_field: ^0.2.1
+  speech_to_text_field: ^0.2.2
 ```
 
 Then run:
@@ -260,11 +260,12 @@ Dispose the controller with the field. Call `await controller.finish()` before
 starting another microphone feature to keep any recognized words and release
 the microphone.
 
-Pass `keepListening: true` to the controller to keep the dictation button active
-across pauses. The controller starts a new recognition session when the platform
-ends a phrase or times out. The microphone can briefly pause as the platform
-starts the next session. Call `finish()` when the field should release the mic,
-such as when the user leaves the screen or the app goes into the background.
+Pass `keepListening: true` to keep dictating across pauses. On Android 13 and
+later, supported speech services process several phrases in one microphone
+session. Older Android versions and services that ignore segmented input can
+end dictation after one phrase. Call `finish()` to keep recognized text and
+release the mic when the user leaves the screen or the app goes into the
+background.
 
 ## Contributing
 
