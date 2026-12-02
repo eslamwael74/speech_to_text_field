@@ -1,5 +1,9 @@
 # Changelog for speech_to_text_field package
 
+## 0.2.1
+
+* Add opt-in `keepListening` support for custom fields. Dictation resumes after a phrase ends or the recognizer times out, and stopping keeps the words recognized so far.
+
 ## 0.2.0
 
 * Update `speech_to_text` to `^7.5.0`.
